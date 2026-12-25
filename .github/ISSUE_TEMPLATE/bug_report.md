@@ -10,9 +10,9 @@ assignees: ""
 A clear description of what happened (e.g. `apply` failed, Antigravity updated, etc.).
 
 **Environment**
-- macOS version:
-- CPU architecture (`uname -m`):
-- Patcher version (`python3 open_ag_patcher.py --version`):
+- OS and version (macOS / Windows):
+- CPU architecture (macOS: `uname -m`; Windows: `$env:PROCESSOR_ARCHITECTURE`):
+- Patcher version (`python3 open_ag_patcher.py --version` / `py -3 open_ag_patcher.py --version`):
 - Antigravity version (from `status`):
 
 **Output**

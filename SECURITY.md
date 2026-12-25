@@ -26,3 +26,6 @@ Examples of issues that belong here:
 - The script performs no network requests and collects no telemetry.
 - macOS may reject the patched bundle if you copy it to another machine; re-run `apply`
   locally instead of distributing a modified app.
+- On Windows the patched `language_server.exe` keeps an invalid Authenticode signature;
+  the script skips re-signing there, so only use it locally and never redistribute
+  modified binaries.

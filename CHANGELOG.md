@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
+### Added
+
+- Windows 10/11 x64 support for Antigravity **2.42.0**:
+  `authclient.ValidateAndOnboardAccount` gate (`cmp byte [rax+8],0; je` ->
+  `mov byte [rax+8],1; nop; nop`), with automatic install discovery
+  (`%LOCALAPPDATA%\Programs`, Program Files, uninstall registry) and `--app` override.
+- PE / Mach-O binary format detection (`pe-x86_64`, `pe-arm64`, `macho-arm64`,
+  `macho-x86_64`) and Windows process check via `tasklist`.
+- Version detection from `resources/app.asar` (`package.json`) for Windows installs.
+- Windows CI job (Python 3.12) alongside Ubuntu CI; tests for Windows gate matching
+  (including the branch-displacement wildcard), PE detection and target resolution.
+
+### Changed
+
+- Gate signatures are now byte regexes; `apply`/`restore` skip macOS code-signing for
+  PE targets and only re-sign Mach-O bundles.
+- `status` prints `Product:` instead of `Bundle:`; `--app` is optional on all platforms
+  and accepts an install directory, `Antigravity.exe` or `language_server.exe` on Windows.
+- Target-not-found now exits with code `2` (same as unsupported build).
+
+[0.2.0]: https://github.com/JieZhangNeo/open-ag-patcher-2.42/releases/tag/v0.2.0
+
 ## [0.1.0] - 2026-12-21
 
 ### Added

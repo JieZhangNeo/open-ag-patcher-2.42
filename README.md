@@ -1,33 +1,29 @@
-# Open AG Patcher for Antigravity 2.42 (macOS arm64)
+# Open AG Patcher for Antigravity 2.42 (macOS arm64 / Windows x64)
 
 [![CI](https://github.com/JieZhangNeo/open-ag-patcher-2.42/actions/workflows/ci.yml/badge.svg)](https://github.com/JieZhangNeo/open-ag-patcher-2.42/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-macOS%20arm64-lightgrey)
+![macOS arm64](https://img.shields.io/badge/macOS-arm64-lightgrey)
+![Windows x64](https://img.shields.io/badge/Windows-x64-lightgrey)
 ![Antigravity](https://img.shields.io/badge/Antigravity-2.42.0-green)
 
 **English** | [简体中文](README.zh-CN.md)
 
 A small, dependency-free Python script that re-applies the `hasValidAuth` gate patch to
-Google Antigravity **2.42.0** on Apple Silicon, after the original
-[Open AG Patcher](https://github.com/AvenCores/open-antigravity-patcher) v1.3.8 stopped
-matching the new `language_server` binary.
+Google Antigravity **2.42.0** on **macOS arm64** and **Windows 10/11 x64**, after the
+original [Open AG Patcher](https://github.com/AvenCores/open-antigravity-patcher) v1.3.8
+stopped matching the new `language_server` binaries.
 
 > [!WARNING]
 > This is an unofficial community project. It is **not affiliated with Google or
-> AvenCores**. Use at your own risk. The patch modifies a signed application binary and
-> re-signs it ad-hoc; it may stop working after any Antigravity update and may not be
-> permitted by Google's Terms of Service. This repository does **not** contain any Google
-> binaries.
+> AvenCores**. Use at your own risk. The patch modifies an application binary; it may stop
+> working after any Antigravity update and may not be permitted by Google's Terms of
+> Service. This repository does **not** contain any Google binaries.
 
 ## Why a new patcher was needed
 
-The original Open AG Patcher v1.3.8 matched a fixed ARM64 instruction sequence inside
-`authclient.(*PersonalAuthValidator).Validate`. In Antigravity 2.42.0 the same logic was
-refactored: the base register moved from `x0` to `x3`, the flag register from `w3` to
-`w4`, and the stack slots changed. The old signature therefore no longer matches and the
-old patcher reports `gate signature not found (unsupported version?)`.
-
-See [docs/REVERSE_ENGINEERING.md](docs/REVERSE_ENGINEERING.md) for the full analysis.
+**macOS arm64** — v1.3.8 matched a fixed ARM64 instruction sequence inside
+`authclient.(*PersonalAuthValidator).Validate`. In 2.42.0 the same logic moved to
+different registers and stack slots, so the old signature no longer matches.
 
 ```text
 2.35.2 (old signature)                    2.42.0 (this repo)
@@ -37,113 +33,185 @@ ldp  x3, x4, [sp, #0x80]                  ldp  x4, x5, [sp, #0x98]
 stp  x3, x4, [x0, #0x60]                  stp  x4, x5, [x3, #0x60]
 ```
 
-## How it works
-
-`open_ag_patcher.py` locates the 16-byte gate window in
-`/Applications/Antigravity.app/Contents/Resources/bin/language_server` and replaces the
-first 8 bytes:
+**Windows x64** — the gate in 2.42.0 lives inside
+`authclient.ValidateAndOnboardAccount` and loads the token via a 32-bit stack
+displacement (`mov rdx, [rsp+0x88]`). The old x64 signature only matched short
+displacements / the older stack slot, so it reports `gate signature not found`.
 
 ```text
-before:  ldrb w4, [x3, #8] ; tbz  w4, #0, skip      (64 20 40 39 a4 01 00 36)
-after:   mov  w4, #1       ; strb w4, [x3, #8]      (24 00 80 52 64 20 00 39)
+unpatched (2.42.0 x64)                     patched (this repo)
+cmp byte ptr [rax+8], 0                    mov byte ptr [rax+8], 1
+je  short skip                             nop ; nop
+mov rdx, [rsp+0x88]                        mov rdx, [rsp+0x88]
+mov [rax+0x60], rdx                        mov [rax+0x60], rdx
+```
+
+See [docs/REVERSE_ENGINEERING.md](docs/REVERSE_ENGINEERING.md) for the full analysis of
+both platforms.
+
+## How it works
+
+`open_ag_patcher.py` locates the gate window in the installed `language_server` binary
+and replaces only the first bytes of the check:
+
+**macOS** (`/Applications/Antigravity.app/Contents/Resources/bin/language_server`)
+```text
+before: ldrb w4, [x3, #8] ; tbz  w4, #0, skip   (64 20 40 39 a4 01 00 36)
+after:  mov  w4, #1       ; strb w4, [x3, #8]   (24 00 80 52 64 20 00 39)
+```
+
+**Windows** (`...\Antigravity\resources\bin\language_server.exe`)
+```text
+before: 80 78 08 00 74 ??                       (cmp byte [rax+8],0 ; je)
+after:  c6 40 08 01 90 90                       (mov byte [rax+8],1 ; nop ; nop)
 ```
 
 Execution then falls through into the token-attachment block, so the auth result reports
-`hasValidAuth = true`. The original binary is backed up to `language_server.agybak`
-before any write, and the app bundle and binary are re-signed ad-hoc afterwards.
+`hasValidAuth = true`. The original binary is backed up next to it (`language_server.agybak`
+or `language_server.exe.agybak`) before any write. On macOS the app bundle is re-signed
+ad-hoc afterwards; on Windows no signing step is needed to run the patched binary locally.
 
 ## Requirements
 
-- Apple Silicon Mac (`arm64`), macOS with `codesign`, `xattr`, `chflags`, `pgrep`
-  (all built in)
-- Python 3.9 or newer (no third-party packages)
-- Antigravity **2.42.0** installed at `/Applications/Antigravity.app`
-- Terminal permission to modify `/Applications/Antigravity.app` (see Troubleshooting)
+- **macOS**: Apple Silicon (`arm64`), macOS with built-in `codesign`, `xattr`, `chflags`,
+  `pgrep`; Python 3.9+; Antigravity 2.42.0 in `/Applications` (or `~/Applications`)
+- **Windows**: Windows 10 or 11 (64-bit, `x64`); Python 3.9+ from
+  [python.org](https://www.python.org/downloads/windows/) (tick *Add python.exe to PATH*);
+  Antigravity 2.42.0 installed for the current user or all users
+- No third-party packages are required
 
 ## Usage
 
-Quit Antigravity completely (`Cmd+Q`) first.
+Quit Antigravity completely before patching (macOS: `Cmd+Q`; Windows: exit from the tray
+icon, then make sure `Antigravity.exe` and `language_server.exe` are gone from Task Manager).
+
+### macOS / Linux-style shells
 
 ```bash
 # 1. Check what the script sees (read-only)
 python3 open_ag_patcher.py status
 
-# 2. Patch, back up, and re-sign
+# 2. Back up, patch and ad-hoc re-sign
 python3 open_ag_patcher.py apply
 
 # 3. Revert to the backed-up original binary
 python3 open_ag_patcher.py restore
 ```
 
-Example `status` output on a patched install:
+Example `status` output on a patched macOS install:
 
 ```text
 App:      /Applications/Antigravity.app
-Bundle:   com.google.antigravity 2.42.0
-Binary:   /Applications/Antigravity.app/Contents/Resources/bin/language_server (229967248 bytes, arm64)
-Gate:     PersonalAuthValidator.Validate: hasValidAuth=true (arm64, 2.42.0)
+Product:  com.google.antigravity 2.42.0
+Binary:   /Applications/Antigravity.app/Contents/Resources/bin/language_server (229967248 bytes, macho-arm64)
+Gate:     PersonalAuthValidator.Validate: hasValidAuth=true (arm64, 2.42.0, macOS)
 Location: file 0x1ef3ae8 (vaddr ~0x101ef3ae8)
 Status:   patched
 Backup:   yes (.../language_server.agybak)
 ```
 
+### Windows (PowerShell or cmd)
+
+```powershell
+py -3 open_ag_patcher.py status
+py -3 open_ag_patcher.py apply
+py -3 open_ag_patcher.py restore
+```
+
+The install is auto-discovered (`%LOCALAPPDATA%\Programs\Antigravity`, `Program Files`,
+`Program Files (x86)`, `%APPDATA%`, and the uninstall registry key). If your install is in
+a custom folder, pass it explicitly:
+
+```powershell
+py -3 open_ag_patcher.py apply --app "D:\Apps\Antigravity"
+py -3 open_ag_patcher.py apply --app "C:\Users\me\AppData\Local\Programs\Antigravity\resources\bin\language_server.exe"
+```
+
+Example `status` output on a patched Windows install:
+
+```text
+App:      C:\Users\me\AppData\Local\Programs\Antigravity
+Product:  antigravity 2.42.0
+Binary:   C:\Users\me\AppData\Local\Programs\Antigravity\resources\bin\language_server.exe (251691160 bytes, pe-x86_64)
+Gate:     ValidateAndOnboardAccount: hasValidAuth=true (x64, 2.42.0, Windows)
+Location: file 0x25350a1
+Status:   patched
+Backup:   yes (...\language_server.exe.agybak)
+```
+
 ### Commands
 
-| Command                            | Description                                                        |
-| ---------------------------------- | ------------------------------------------------------------------ |
-| `status`                           | Show version, architecture, gate location, state, and backup state |
-| `apply [--force]`                  | Back up, patch, re-sign, and verify                                |
-| `restore [--force]`                | Restore the original binary from `language_server.agybak`          |
-| `--app PATH`                       | Use a different `Antigravity.app` (default: `/Applications/...`)   |
-| `--force`                          | Skip the "Antigravity is still running" check                      |
-| `--version`                        | Print the patcher version                                          |
+| Command                         | Description                                                              |
+| ------------------------------- | ------------------------------------------------------------------------ |
+| `status`                        | Show version, platform, architecture, gate location, state and backup  |
+| `apply [--force]`               | Back up, patch, verify (and ad-hoc re-sign on macOS)                    |
+| `restore [--force]`             | Restore the original binary from `*.agybak`                             |
+| `--app PATH`                    | Override auto-detection: `Antigravity.app` (macOS) or install dir/exe   |
+| `--force`                       | Skip the running-process check                                           |
+| `--version`                     | Print the patcher version                                                |
 
-Exit codes: `0` success, `1` internal/patch error, `2` unsupported build/binary,
-`3` Antigravity is still running.
+Exit codes: `0` success, `1` internal/patch error, `2` unsupported build or installation
+not found, `3` Antigravity is still running.
 
 ## Troubleshooting
 
-**`PermissionError: [Errno 1] Operation not permitted` while creating `language_server.agybak`**
+**macOS: `Operation not permitted` while creating `language_server.agybak`**
 
-macOS App Management blocks Terminal from modifying another app bundle. Either:
+macOS App Management blocks Terminal from modifying another app bundle. Either enable
+your terminal in **System Settings → Privacy & Security → App Management**, or run with
+`sudo python3 open_ag_patcher.py apply`.
 
-1. Open **System Settings → Privacy & Security → App Management** and enable your
-   terminal app (e.g. Terminal / iTerm), then run `apply` again; or
-2. Run the script with `sudo`:
-   `sudo python3 open_ag_patcher.py apply`, then restore ownership if needed
+**Windows: `Access is denied` / `PermissionError`**
+
+Antigravity or `language_server.exe` is still running, or the terminal lacks write access.
+Quit Antigravity (check Task Manager for `Antigravity.exe` and `language_server.exe`) and
+run again. If needed, right-click Start → *Terminal (Admin)* and retry.
+
+**Windows: installation not found**
+
+Pass `--app` pointing to the Antigravity install folder (the one containing
+`resources\bin\language_server.exe`) or to `language_server.exe` directly.
 
 **`Unsupported build: gate signature not found`**
 
-This script only knows the 2.42.0 arm64 gate layout. Antigravity auto-updates can replace
-`language_server` with a new build at any time. Check the version with `status`; if it is
-newer than 2.42.0, wait for an updated gate or open an issue with the `status` output.
+This script only knows the **2.42.0** gates (macOS arm64 / Windows x64). Antigravity
+auto-updates can replace `language_server` at any time. Check the version with `status`;
+if it is newer than 2.42.0, wait for an updated gate or open an issue with the `status`
+output and `docs/REVERSE_ENGINEERING.md` as a guide.
 
 **Antigravity updated itself and the patch is gone**
 
-Updates replace the whole app bundle. Set Antigravity's update mode to *manual*/*none* in
-its settings if you want to keep the patch, and re-check after any update.
+Updates replace the app files. Set Antigravity's update mode to *manual*/*none* in its
+settings if you want to keep the patch, and re-check with `status` after any update.
 
 **Antigravity does not start after patching**
 
-Run `python3 open_ag_patcher.py restore` and reinstall from the official installer if
-needed.
+Run `open_ag_patcher.py restore` (or reinstall from the official installer).
+
+## Verification
+
+- Unit tests cover gate detection (including the Windows branch-displacement wildcard),
+  patching, binary format detection and target resolution: `python3 -m unittest discover -s tests -v`.
+- CI runs the suite on Ubuntu (Python 3.9, 3.12, 3.13) and Windows (Python 3.12).
+- The Windows x64 gate was validated against the official 2.42.0 `language_server.exe`:
+  `apply` produces SHA-256 `167f9850…acabf523e` and `restore` returns the original
+  `2d697d32…d6c91073c`; see `docs/REVERSE_ENGINEERING.md` for details.
 
 ## Safety and ethics
 
-- Back up your app first (the script also stores `language_server.agybak` next to the
-  binary).
-- Only run builds/scripts you trust; this project never phones home or downloads
-  anything.
+- Back up your app first (the script also stores the `.agybak` backup next to the binary).
+- Only run builds/scripts you trust; this project never phones home or downloads anything.
 - The patch only affects the local auth-result flag in the language server. It does not
   touch your Google account, credentials, or subscription.
+- Do not redistribute modified Google binaries; run the script locally instead.
 
 ## Credits
 
 - [AvenCores/open-antigravity-patcher](https://github.com/AvenCores/open-antigravity-patcher)
-  (Open AG Patcher v1.3.8) — original concept, gate discovery, and patch layout. The
+  (Open AG Patcher v1.3.8) — original concept, gate discovery and patch layout. The
   upstream repository is currently unavailable; this project is an independent
   re-implementation and adaptation for Antigravity 2.42.0.
-- Everyone who reported the 2.42.0 breakage and tested builds.
+- Community testers who validated the 2.42.0 gates on macOS and Windows.
 
 ## License
 

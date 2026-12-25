@@ -1,21 +1,25 @@
-# Reverse-engineering notes: Antigravity 2.42.0 gate
+# Reverse-engineering notes: Antigravity 2.42.0 gates
 
-This document records how the 2.42.0 arm64 gate was found and why the original
-Open AG Patcher v1.3.8 signature no longer matches. It is provided for research and
-interoperability purposes and contains no Google binaries.
+This document records how the 2.42.0 gates were found for **macOS arm64** and
+**Windows x64**, and why the original Open AG Patcher v1.3.8 signatures no longer match.
+It is provided for research and interoperability purposes and contains no Google binaries.
 
-## Target
+## Targets
 
-- App: Google Antigravity `com.google.antigravity`
-- Versions compared: **2.35.2** (original patched build) and **2.42.0** (updated build)
-- Binary: `Antigravity.app/Contents/Resources/bin/language_server` (Go, Mach-O arm64)
-- Analysis tools: `otool`, `objdump`, Python standard library (Go `pclntab` parser)
+| Platform | Binary | Version | Notes |
+| --- | --- | --- | --- |
+| macOS arm64 | `Antigravity.app/Contents/Resources/bin/language_server` | 2.35.2 / 2.42.0 | thin arm64 Mach-O, Go |
+| Windows x64 | `Antigravity/resources/bin/language_server.exe` | 2.42.0 | PE32+ x86-64, Go |
 
-Both binaries are thin arm64 Mach-O. Their Go symbol tables (`__lrodata_gopcln` ->
-pclntab) still carry full function names, so the relevant function can be located by
-name rather than by scanning blindly.
+Analysis tools: `otool`, `objdump`, Python standard library (Go `pclntab` parser, PE/Mach-O
+section mapping). Both binaries keep full Go function names in their `pclntab` tables, so the
+gate is located by symbol first and then verified against its machine code.
 
-## Function of interest
+---
+
+## macOS arm64 (2.42.0)
+
+### Function of interest
 
 `google3/third_party/jetski/language_server/auth_client/authclient.(*PersonalAuthValidator).Validate`
 
@@ -28,31 +32,20 @@ only copies the OAuth token to offsets `0x60`/`0x58` when that flag is set. In 2
 function was refactored (larger stack frame, `x3` as the result base, `w4` for the flag),
 which changed the instruction encodings the old signature depended on.
 
-## Disassembly (arm64)
+### Disassembly (arm64)
 
-### 2.35.2
+2.35.2:
 
 ```text
-10280b4f4: cbz  x0, ...                  ; result nil check
-...
-10280b558: bl   ...                      ; Validate
-10280b55c: cbnz x1, ...                  ; error check
 10280b560: 39402003  ldrb w3, [x0, #8]   ; result->hasValidAuth
 10280b564: 360001a3  tbz  w3, #0, skip
 10280b568: a94813e3  ldp  x3, x4, [sp, #0x80]
 10280b56c: a9061003  stp  x3, x4, [x0, #0x60]
 ```
 
-Old signature (simplified):
+Old signature (simplified): `ldrb w3,[x0,#8]; tbz w3,#0,skip; <1-2 setup>; stp x3,x4,[x0,#0x60]`.
 
-```text
-ldrb w3, [x0, #8]
-tbz  w3, #0, skip
-<1-2 setup instructions>
-stp  x3, x4, [x0, #0x60]
-```
-
-### 2.42.0
+2.42.0:
 
 ```text
 101ef3ad4: f94027e0  ldr  x0, [sp, #0x48]   ; error check
@@ -81,22 +74,85 @@ strb w4, [x3, #8]
 ```
 
 Execution then falls through to `0x101ef3af0`, attaching the token as it would for an
-authenticated result. The 16-byte window with the unpatched prefix, and the 16-byte
-window with the patched prefix, each occur exactly once in the 2.42.0 binary; the script
-refuses to proceed if either count is not exactly one.
+authenticated result. The 16-byte window with the unpatched prefix, and the 16-byte window
+with the patched prefix, each occur exactly once in the 2.42.0 binary.
 
-## Verification
+Replacing the branch with `mov` + `strb` (rather than NOP-ing the `tbz`) keeps both the
+stored flag and the token-attachment path consistent, matching the original patcher's
+behaviour.
+
+---
+
+## Windows x64 (2.42.0)
+
+### Binary provenance
+
+- Official installer: `Antigravity-x64.exe` (NSIS) from the official download bucket;
+  inner archive `$PLUGINSDIR/app-64.7z` contains `resources/bin/language_server.exe`.
+- `language_server.exe`: PE32+ x86-64, **251,691,160 bytes**, Go.
+- Original SHA-256:
+  `2d697d329d0653b2cc0252898e2bf59e877d977aa9e53e554c89f8a6dc91073c`
+
+### Function and gate
+
+Go `pclntab` in the PE has `textStart = 0`, so function offsets are RVAs. The gate RVA
+`0x2535aa1` maps to file offset `0x25350a1` inside `.text` and lies in:
+
+`google3/third_party/jetski/language_server/auth_client/authclient.ValidateAndOnboardAccount`
+(entry RVA `0x2535620`, gate at relative offset `0x481`).
+
+```text
+2535aa1: 80 78 08 00              cmp byte ptr [rax+8], 0   ; result->hasValidAuth
+2535aa5: 74 47                    je  short 0x2535aee
+2535aa7: 48 8b 94 24 88 00 00 00  mov rdx, [rsp+0x88]       ; token on stack
+2535aaf: 48 89 50 60              mov [rax+0x60], rdx
+```
+
+Why v1.3.8 missed it: the old x64 signature matched an 8-bit stack displacement slot
+(`48 8b .. 24 ..`) with the older stack layout; 2.42.0 uses a 32-bit displacement and stack
+slot `0x88` (the intermediate 2.40/2.41 community signatures accepted `0x90`/`0x88` via a
+disp32 form, but v1.3.8 itself does not).
+
+The script matches the branch byte as a wildcard and pins the stack slot to `0x88`:
+
+```text
+unpatched regex: 80 78 08 00 74 . 48 8b 94 24 88 00 00 00 48 89 50 60
+patched regex:   c6 40 08 01 90 90 48 8b 94 24 88 00 00 00 48 89 50 60
+```
+
+`fix = c6 40 08 01 90 90` encodes:
+
+```text
+mov byte ptr [rax+8], 1
+nop
+nop
+```
+
+Execution falls through to `mov rdx, [rsp+0x88]` / `mov [rax+0x60], rdx`, attaching the
+token as for an authenticated result.
+
+### Verification against the official binary
+
+The gate pattern occurs exactly once in the official 251,691,160-byte binary. Applying the
+6-byte fix at file offset `0x25350a1` gives SHA-256:
+
+`167f98503bb1c6ef29547bb8dc9f4fe326efe80b6d6c9159e413102acabf523e`
+
+which matches the independently validated 2.42.0 Windows patched binary hash. Restoring
+the `.agybak` copy returns the original SHA-256 above. There is no code-signing step on
+Windows; the modified executable still loads locally even though its Authenticode
+signature is no longer valid. Do not distribute modified binaries.
+
+---
+
+## Script verification
 
 - `open_ag_patcher.py status` reports the gate location and `patched` state after apply.
 - `objdump -d --start-address=0x101ef3ae4 --stop-address=0x101ef3af8` shows the patched
-  instructions.
-- `codesign --verify --verbose=2 language_server` succeeds after ad-hoc re-signing.
-- Running the patched binary with `--help` exits normally (flag usage), confirming the
-  modified code section loads on arm64.
-
-## Note on the patch technique
-
-Replacing the branch with `mov` + `strb` is used instead of simply NOP-ing the `tbz`
-because the boolean itself is also consumed by the result object; forcing the stored byte
-to `1` keeps both the flag and the token-attachment path consistent, matching the
-behaviour of the original patcher.
+  macOS instructions; running the patched arm64 binary with `--help` exits normally.
+- `codesign --verify --verbose=2 language_server` succeeds after macOS ad-hoc re-signing.
+- Windows path: status reports `pe-x86_64`, `unpatched`/`patched`, and the SHA-256 values
+  above before/after in the end-to-end test.
+- Gate patterns are matched as byte regexes; `apply` refuses to write if no match or more
+  than one match is found, verifies `patched` state after writing, and keeps the original
+  in `*.agybak`.
