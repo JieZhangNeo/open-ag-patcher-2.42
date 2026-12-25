@@ -9,7 +9,7 @@ It is provided for research and interoperability purposes and contains no Google
 | Platform | Binary | Version | Notes |
 | --- | --- | --- | --- |
 | macOS arm64 | `Antigravity.app/Contents/Resources/bin/language_server` | 2.35.2 / 2.42.0 | thin arm64 Mach-O, Go |
-| Windows x64 | `Antigravity/resources/bin/language_server.exe` | 2.42.0 | PE32+ x86-64, Go |
+| Windows x64 | `Antigravity/resources/bin/language_server.exe` | 2.42.0 / 2.43.1 | PE32+ x86-64, Go |
 
 Analysis tools: `otool`, `objdump`, Python standard library (Go `pclntab` parser, PE/Mach-O
 section mapping). Both binaries keep full Go function names in their `pclntab` tables, so the
@@ -142,6 +142,33 @@ which matches the independently validated 2.42.0 Windows patched binary hash. Re
 the `.agybak` copy returns the original SHA-256 above. There is no code-signing step on
 Windows; the modified executable still loads locally even though its Authenticode
 signature is no longer valid. Do not distribute modified binaries.
+
+### 2.43.1 update (Windows x64)
+
+The official 2.43.1 installer contains a rebuilt `language_server.exe` of
+**256,059,616 bytes** (SHA-256
+`4983d9bda866057ad119e6635f268eeb1f0a6fa26d7155a703d3ca7b58152674`). The gate is still in
+`authclient.ValidateAndOnboardAccount` (entry RVA `0x25886c0`), now at gate RVA
+`0x2588a02` / file offset `0x2588002` (relative offset `0x342`):
+
+```text
+2588002: 80 78 08 00              cmp byte ptr [rax+8], 0
+2588006: 74 47                    je  short 0x258804f
+2588008: 48 8b 94 24 98 00 00 00  mov rdx, [rsp+0x98]
+2588010: 48 89 50 60              mov [rax+0x60], rdx
+```
+
+Only the stack slot changed versus 2.42.0: `0x88` → `0x98`. The 6-byte fix
+`c6 40 08 01 90 90` (`mov byte ptr [rax+8],1 ; nop ; nop`) is identical. Applying it gives
+SHA-256:
+
+`28a9810e69ab25de2b902af3b270c6f7b277fb2acc723a5176a74ef963f8fd66`
+
+and `restore` returns the original hash above. The branch target (`0x258804f`) is the
+epilogue path (`mov rcx,[rsp+0x58]; leave; ret`); the patched fall-through reaches the
+token-attachment instructions as in 2.42.0. The script keeps separate gates for
+`0x88` and `0x98` instead of wildcarding the stack slot, so an unknown layout is refused
+rather than guessed.
 
 ---
 

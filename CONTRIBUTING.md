@@ -27,6 +27,10 @@ Please do **not** upload Google binaries or extracted machine code from them.
    - `unpatched` / `patched` as byte regexes (`re.S`), using `.` only for variable
      branch displacements — never wildcard the whole check or stack slot
    - `fix` bytes replacing the start of a match, and `vaddr_base` (or `None`)
+
+   For Windows x64 builds, add `_windows_gate("2.43.1", "98")`-style entries instead
+   (the second argument is the hex stack slot; use `re.escape` for literal bytes and
+   keep the branch displacement as the only wildcard).
 3. Keep older gates and make sure the new unpatched/patched signatures are unique in the
    binary. Extend `tests/test_gate.py` with literal byte samples for the new gate.
 4. Run the test suite:

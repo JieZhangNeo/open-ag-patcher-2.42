@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
+### Added
+
+- Windows x64 support for Antigravity **2.43.1**: gate in
+  `authclient.ValidateAndOnboardAccount` (file offset `0x2588002` / RVA `0x2588a02`)
+  with stack slot `0x98`; same 6-byte fix as 2.42.0.
+- `_windows_gate(version, stack_disp)` helper to register additional Windows gate layouts.
+- Tests for the 2.43.1 gate and stack-slot separation (22 tests total).
+
+### Changed
+
+- Unsupported-build message lists all supported builds (macOS arm64 2.42.0; Windows x64
+  2.42.0 / 2.43.1).
+- Validated against the official 2.43.1 `language_server.exe`
+  (original SHA-256 `4983d9bd…`, patched `28a9810e…`).
+
+[0.3.0]: https://github.com/JieZhangNeo/open-ag-patcher-2.42/releases/tag/v0.3.0
+
 ## [0.2.0] - 2026-12-25
 
 ### Added

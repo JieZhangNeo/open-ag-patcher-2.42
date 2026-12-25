@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-Open AG Patcher for Antigravity 2.42.0 (macOS arm64 / Windows x64).
+Open AG Patcher for Antigravity 2.42.0 / 2.43.1 (macOS arm64 / Windows x64).
 
-A dependency-free gate adaptation for the Antigravity 2.42.0 `language_server`
+A dependency-free gate adaptation for the Antigravity 2.42.0+ `language_server`
 binary. It restores the behaviour of the original Open AG Patcher v1.3.8 on the
-2.42.0 builds: force the `hasValidAuth` flag in the auth result so the local
+newer builds: force the `hasValidAuth` flag in the auth result so the local
 client accepts the account's auth result.
 
 macOS arm64 (2.42.0), authclient.(*PersonalAuthValidator).Validate:
@@ -13,15 +13,16 @@ macOS arm64 (2.42.0), authclient.(*PersonalAuthValidator).Validate:
                (file offset 0x1ef3ae8 in the 2.42.0 arm64 binary)
     patched:   mov  w4,#1      ; strb w4,[x3,#8] ; ...
 
-Windows x64 (2.42.0), authclient.ValidateAndOnboardAccount:
-    unpatched: cmp byte ptr [rax+8],0 ; je short skip ; mov rdx,[rsp+0x88] ; mov [rax+0x60],rdx
-               (file offset 0x25350a1 / RVA 0x2535aa1 in the 2.42.0 x64 binary)
+Windows x64 (2.42.0 / 2.43.1), authclient.ValidateAndOnboardAccount:
+    unpatched: cmp byte ptr [rax+8],0 ; je short skip ; mov rdx,[rsp+slot] ; mov [rax+0x60],rdx
+               slot 0x88: file offset 0x25350a1 (RVA 0x2535aa1) in 2.42.0 x64
+               slot 0x98: file offset 0x2588002 (RVA 0x2588a02) in 2.43.1 x64
     patched:   mov byte ptr [rax+8],1 ; nop ; nop ; ...
 
 The original patcher v1.3.8 stopped matching 2.42.0 on macOS because the same
 logic moved to different registers and stack slots, and on Windows because the
-gate lives in a refactored function with a new stack layout (0x88) while the
-older signature only accepted 0x90.
+gate lives in a refactored function with a new stack layout (0x88, later 0x98)
+while the older signature only accepted 0x90 / short displacements.
 
 Usage
 -----
@@ -49,11 +50,30 @@ import subprocess
 import sys
 import tempfile
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 BAK_EXT = ".agybak"
 MAC_BINARY_REL = os.path.join("Contents", "Resources", "bin", "language_server")
 WIN_BINARY_REL = os.path.join("resources", "bin", "language_server.exe")
+
+
+def _windows_gate(version: str, stack_disp: str) -> dict:
+    """Build the x64 gate entry for one Antigravity version (stack slot 0x88/0x98)."""
+    tail = bytes.fromhex(stack_disp) + b"\x00\x00\x00\x48\x89\x50\x60"  # [rsp+slot] ; mov [rax+0x60],rdx
+    rest = bytes.fromhex("488b9424") + tail
+    return {
+        "id": "windows-x64-" + version,
+        "format": "pe-x86_64",
+        "desc": f"ValidateAndOnboardAccount: hasValidAuth=true (x64, {version}, Windows)",
+        # cmp byte ptr [rax+8],0 ; je short skip ; mov rdx,[rsp+slot] ; mov [rax+0x60],rdx
+        # re.escape keeps literal bytes (e.g. 0x24 '$') from being parsed as regex syntax;
+        # only the je displacement after 0x74 is a wildcard.
+        "unpatched": re.escape(bytes.fromhex("8078080074")) + b"." + re.escape(rest),
+        "patched": re.escape(bytes.fromhex("c64008019090") + rest),
+        "fix": bytes.fromhex("c64008019090"),  # mov byte ptr [rax+8],1 ; nop ; nop
+        "vaddr_base": None,
+    }
+
 
 # Gate patterns are byte regexes (re.S) because a variable branch displacement
 # can be matched with '.'. `fix` replaces the first len(fix) bytes of a match.
@@ -68,16 +88,8 @@ GATES = [
         "fix": bytes.fromhex("2400805264200039"),  # mov w4,#1 ; strb w4,[x3,#8]
         "vaddr_base": 0x100000000,
     },
-    {
-        "id": "windows-x64-2.42.0",
-        "format": "pe-x86_64",
-        "desc": "ValidateAndOnboardAccount: hasValidAuth=true (x64, 2.42.0, Windows)",
-        # cmp byte ptr [rax+8],0 ; je short skip ; mov rdx,[rsp+0x88] ; mov [rax+0x60],rdx
-        "unpatched": rb"\x80\x78\x08\x00\x74.\x48\x8b\x94\x24\x88\x00\x00\x00\x48\x89\x50\x60",
-        "patched": rb"\xc6\x40\x08\x01\x90\x90\x48\x8b\x94\x24\x88\x00\x00\x00\x48\x89\x50\x60",
-        "fix": bytes.fromhex("c64008019090"),  # mov byte ptr [rax+8],1 ; nop ; nop
-        "vaddr_base": None,
-    },
+    _windows_gate("2.42.0", "88"),
+    _windows_gate("2.43.1", "98"),
 ]
 
 for _gate in GATES:
@@ -407,7 +419,7 @@ def cmd_apply(app_arg, force: bool) -> int:
         return 0
     if state != "unpatched":
         print("[!] Unsupported build: gate signature not found in language_server.")
-        print("    This patcher only knows the 2.42.0 gates (macOS arm64 and Windows x64).")
+        print("    Supported gates: macOS arm64 2.42.0; Windows x64 2.42.0 / 2.43.1.")
         return 2
     if gate["format"] != kind:
         print(f"[!] Gate/binary mismatch: gate is for {gate['format']}, binary is {kind}")
@@ -480,7 +492,7 @@ def cmd_restore(app_arg, force: bool) -> int:
         data = f.read()
     state, _, _ = find_gate(data)
     if state != "unpatched":
-        print(f"[!] Backup does not look like an unpatched 2.42.0 binary (state={state}); aborting.")
+        print(f"[!] Backup does not look like an unpatched supported binary (state={state}); aborting.")
         return 2
     clear_macos_flags(binary)
     atomic_write_exec(binary, data)
@@ -493,7 +505,7 @@ def cmd_restore(app_arg, force: bool) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="open_ag_patcher.py",
-        description="Open AG Patcher for Antigravity 2.42.0 (macOS arm64 / Windows x64)",
+        description="Open AG Patcher for Antigravity 2.42.0 / 2.43.1 (macOS arm64 / Windows x64)",
     )
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     ap.add_argument("action", choices=["status", "apply", "restore"])
