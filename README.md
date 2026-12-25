@@ -1,10 +1,10 @@
-# Open AG Patcher for Antigravity 2.42 / 2.43.1 (macOS arm64 / Windows x64)
+# Open AG Patcher for Antigravity 2.42 / 2.43.0 (macOS arm64 / Windows x64)
 
 [![CI](https://github.com/JieZhangNeo/open-ag-patcher-2.42/actions/workflows/ci.yml/badge.svg)](https://github.com/JieZhangNeo/open-ag-patcher-2.42/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 ![macOS arm64](https://img.shields.io/badge/macOS-arm64-lightgrey)
 ![Windows x64](https://img.shields.io/badge/Windows-x64-lightgrey)
-![Antigravity](https://img.shields.io/badge/Antigravity-2.42.0%20%2F%202.43.1-green)
+![Antigravity](https://img.shields.io/badge/Antigravity-2.42.0%20%2F%202.43.0-green)
 
 **English** | [简体中文](README.zh-CN.md)
 
@@ -16,7 +16,13 @@ matching the newer `language_server` binaries.
 | Supported builds | macOS arm64 | Windows x64 |
 | --- | --- | --- |
 | **Antigravity 2.42.0** | ✅ | ✅ |
-| **Antigravity 2.43.1** | not included yet | ✅ |
+| **Antigravity 2.43.0** | ✅ | ✅ |
+| Antigravity 2.43.1 | ❌ withdrawn (new validation rules) | ❌ withdrawn (new validation rules) |
+
+> [!NOTE]
+> v0.3.0 briefly enabled 2.43.1 on Windows; that enablement was rolled back in v0.4.0
+> because 2.43.1 added new validation rules. The script also checks the app version and
+> refuses 2.43.1 even though its Windows binary shares the 2.43.0 gate layout.
 
 > [!WARNING]
 > This is an unofficial community project. It is **not affiliated with Google or
@@ -38,14 +44,19 @@ ldp  x3, x4, [sp, #0x80]                  ldp  x4, x5, [sp, #0x98]
 stp  x3, x4, [x0, #0x60]                  stp  x4, x5, [x3, #0x60]
 ```
 
+The 2.43.0 build keeps the same register layout but moves the `ldp` stack slot from
+`0x98` to `0xa8`, so it has its own gate entry (file offset `0x1f392c4`).
+
 **Windows x64** — the gate lives inside `authclient.ValidateAndOnboardAccount` and loads
 the token via a 32-bit stack displacement (`mov rdx, [rsp+slot]`). The old x64 signature
 only matched short displacements / the older stack slot, so it reports
-`gate signature not found`. The stack slot moved from `0x88` (2.42.0) to `0x98` (2.43.1);
-both builds are covered by explicit gates using the same 6-byte fix.
+`gate signature not found`. The stack slot moved from `0x88` (2.42.0) to `0x98` (2.43.0);
+both builds are covered by explicit gates using the same 6-byte fix. **2.43.1** shares the
+2.43.0 Windows layout but adds new validation rules, so its support was withdrawn in
+v0.4.0 and the version check refuses it.
 
 ```text
-unpatched (2.42.0 / 2.43.1 x64)            patched (this repo)
+unpatched (2.42.0 / 2.43.0 x64)            patched (this repo)
 cmp byte ptr [rax+8], 0                    mov byte ptr [rax+8], 1
 je  short skip                             nop ; nop
 mov rdx, [rsp+0x88 / 0x98]                 mov rdx, [rsp+0x88 / 0x98]
@@ -72,19 +83,21 @@ before: 80 78 08 00 74 ??                       (cmp byte [rax+8],0 ; je)
 after:  c6 40 08 01 90 90                       (mov byte [rax+8],1 ; nop ; nop)
 ```
 
-The Windows gate covers stack slot `0x88` (2.42.0) and `0x98` (2.43.1). Execution then
-falls through into the token-attachment block, so the auth result reports
-`hasValidAuth = true`. The original binary is backed up next to it (`language_server.agybak`
-or `language_server.exe.agybak`) before any write. On macOS the app bundle is re-signed
-ad-hoc afterwards; on Windows no signing step is needed to run the patched binary locally.
+The Windows gate covers stack slot `0x88` (2.42.0) and `0x98` (2.43.0). For macOS 2.43.0
+the first 8 bytes are the same; only the following `ldp` slot changes from `0x98` to
+`0xa8` (dedicated gate). Execution then falls through into the token-attachment block, so
+the auth result reports `hasValidAuth = true`. The original binary is backed up next to it
+(`language_server.agybak` or `language_server.exe.agybak`) before any write. On macOS the
+app bundle is re-signed ad-hoc afterwards; on Windows no signing step is needed to run the
+patched binary locally.
 
 ## Requirements
 
 - **macOS**: Apple Silicon (`arm64`), macOS with built-in `codesign`, `xattr`, `chflags`,
-  `pgrep`; Python 3.9+; Antigravity 2.42.0 in `/Applications` (or `~/Applications`)
+  `pgrep`; Python 3.9+; Antigravity **2.42.0 or 2.43.0** in `/Applications` (or `~/Applications`)
 - **Windows**: Windows 10 or 11 (64-bit, `x64`); Python 3.9+ from
   [python.org](https://www.python.org/downloads/windows/) (tick *Add python.exe to PATH*);
-  Antigravity **2.42.0 or 2.43.1** installed for the current user or all users
+  Antigravity **2.42.0 or 2.43.0** installed for the current user or all users
 - No third-party packages are required
 
 ## Usage
@@ -138,9 +151,9 @@ Example `status` output on a patched Windows install:
 
 ```text
 App:      C:\Users\me\AppData\Local\Programs\Antigravity
-Product:  antigravity 2.43.1
-Binary:   C:\Users\me\AppData\Local\Programs\Antigravity\resources\bin\language_server.exe (256059616 bytes, pe-x86_64)
-Gate:     ValidateAndOnboardAccount: hasValidAuth=true (x64, 2.43.1, Windows)
+Product:  antigravity 2.43.0
+Binary:   C:\Users\me\AppData\Local\Programs\Antigravity\resources\bin\language_server.exe (256059136 bytes, pe-x86_64)
+Gate:     ValidateAndOnboardAccount: hasValidAuth=true (x64, 2.43.0, Windows)
 Location: file 0x2588002
 Status:   patched
 Backup:   yes (...\language_server.exe.agybak)
@@ -181,11 +194,11 @@ Pass `--app` pointing to the Antigravity install folder (the one containing
 
 **`Unsupported build: gate signature not found`**
 
-This script knows these gates: macOS arm64 **2.42.0**, Windows x64 **2.42.0** and
-**2.43.1** (the macOS 2.43.x gate is not included yet). Antigravity auto-updates can
-replace `language_server` at any time. If `status` shows a version not listed in the
-supported table, wait for an updated gate or open an issue with the `status` output and
-`docs/REVERSE_ENGINEERING.md` as a guide. Nothing is written when the build is unknown.
+This script supports **2.42.0** and **2.43.0** on macOS arm64 and Windows x64. Antigravity
+**2.43.1** added new validation rules and is intentionally refused by the version check
+even though its Windows binary shares the 2.43.0 gate layout. Use 2.43.0 or wait for an
+updated patcher. If an earlier release (v0.3.0) already patched a 2.43.1 install, run
+`restore` to recover the original binary. Unknown versions/builds are never written to.
 
 **Antigravity updated itself and the patch is gone**
 
@@ -204,9 +217,12 @@ Run `open_ag_patcher.py restore` (or reinstall from the official installer).
 - Windows x64 gates were validated against the official binaries:
   - 2.42.0 (`251,691,160` bytes): original `2d697d329d0653b2cc0252898e2bf59e877d977aa9e53e554c89f8a6dc91073c`
     → patched `167f98503bb1c6ef29547bb8dc9f4fe326efe80b6d6c9159e413102acabf523e`
-  - 2.43.1 (`256,059,616` bytes): original `4983d9bda866057ad119e6635f268eeb1f0a6fa26d7155a703d3ca7b58152674`
-    → patched `28a9810e69ab25de2b902af3b270c6f7b277fb2acc723a5176a74ef963f8fd66`
+  - 2.43.0 (`256,059,136` bytes): original `549edf224263ae64d0fda3c66f7d27357f207b6260d9d6e023fc3400e584f3d8`
+    → patched `91c01d35d86d2527f8d6f0ad46abd615047c56b1ef52c8308252a125e1086dcd`
   `restore` returns the original hash in both cases; see `docs/REVERSE_ENGINEERING.md`.
+- macOS arm64 2.43.0 was validated on the official app copy: original binary SHA-256
+  `f99dd61feaf00864f1a22759ff58969b4b9329b81f28ceaef5b24665b5b8fa30`; `apply` reaches
+  `patched`, `codesign --verify` passes and the patched binary starts with `--help`.
 
 ## Safety and ethics
 

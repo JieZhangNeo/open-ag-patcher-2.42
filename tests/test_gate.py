@@ -13,11 +13,13 @@ import open_ag_patcher as patcher  # noqa: E402
 # Literal gate windows (branch displacements taken from the 2.42.0 builds).
 MAC_UNPATCHED = bytes.fromhex("64204039a4010036e49749a9641406a9")
 MAC_PATCHED = bytes.fromhex("2400805264200039e49749a9641406a9")
+MAC_2430_UNPATCHED = bytes.fromhex("64204039a4010036e4974aa9641406a9")
+MAC_2430_PATCHED = bytes.fromhex("2400805264200039e4974aa9641406a9")
 WIN_UNPATCHED = bytes.fromhex("807808007447488b94248800000048895060")
 WIN_UNPATCHED_ALT = bytes.fromhex("807808007433488b94248800000048895060")
 WIN_PATCHED = bytes.fromhex("c64008019090488b94248800000048895060")
-WIN_2431_UNPATCHED = bytes.fromhex("807808007447488b94249800000048895060")
-WIN_2431_PATCHED = bytes.fromhex("c64008019090488b94249800000048895060")
+WIN_2430_UNPATCHED = bytes.fromhex("807808007447488b94249800000048895060")
+WIN_2430_PATCHED = bytes.fromhex("c64008019090488b94249800000048895060")
 
 
 def _gate(gate_id):
@@ -30,13 +32,15 @@ def _gate(gate_id):
 class GateSignatureTests(unittest.TestCase):
     def setUp(self):
         self.mac = _gate("macos-arm64-2.42.0")
+        self.mac2430 = _gate("macos-arm64-2.43.0")
         self.win = _gate("windows-x64-2.42.0")
-        self.win2431 = _gate("windows-x64-2.43.1")
+        self.win2430 = _gate("windows-x64-2.43.0")
 
     def test_fix_lengths(self):
         self.assertEqual(len(self.mac["fix"]), 8)
+        self.assertEqual(len(self.mac2430["fix"]), 8)
         self.assertEqual(len(self.win["fix"]), 6)
-        self.assertEqual(len(self.win2431["fix"]), 6)
+        self.assertEqual(len(self.win2430["fix"]), 6)
 
     def test_mac_fix_produces_patched_window(self):
         self.assertEqual(self.mac["fix"] + MAC_UNPATCHED[len(self.mac["fix"]):], MAC_PATCHED)
@@ -51,14 +55,23 @@ class GateSignatureTests(unittest.TestCase):
         self.assertEqual(self.win["unpatched_re"].search(WIN_UNPATCHED).start(), 0)
         self.assertEqual(self.win["unpatched_re"].search(WIN_UNPATCHED_ALT).start(), 0)
 
-    def test_windows_2431_fix_produces_patched_window(self):
-        self.assertEqual(self.win2431["fix"] + WIN_2431_UNPATCHED[len(self.win2431["fix"]):], WIN_2431_PATCHED)
-        self.assertEqual(self.win2431["unpatched_re"].search(WIN_2431_UNPATCHED).start(), 0)
-        self.assertEqual(self.win2431["patched_re"].search(WIN_2431_PATCHED).start(), 0)
+    def test_macos_2430_fix_produces_patched_window(self):
+        self.assertEqual(self.mac2430["fix"] + MAC_2430_UNPATCHED[8:], MAC_2430_PATCHED)
+        self.assertEqual(self.mac2430["unpatched_re"].search(MAC_2430_UNPATCHED).start(), 0)
+        self.assertEqual(self.mac2430["patched_re"].search(MAC_2430_PATCHED).start(), 0)
+
+    def test_macos_stack_slots_are_not_interchangeable(self):
+        self.assertIsNone(self.mac["unpatched_re"].search(MAC_2430_UNPATCHED))
+        self.assertIsNone(self.mac2430["unpatched_re"].search(MAC_UNPATCHED))
+
+    def test_windows_2430_fix_produces_patched_window(self):
+        self.assertEqual(self.win2430["fix"] + WIN_2430_UNPATCHED[6:], WIN_2430_PATCHED)
+        self.assertEqual(self.win2430["unpatched_re"].search(WIN_2430_UNPATCHED).start(), 0)
+        self.assertEqual(self.win2430["patched_re"].search(WIN_2430_PATCHED).start(), 0)
 
     def test_windows_stack_slots_are_not_interchangeable(self):
-        self.assertIsNone(self.win["unpatched_re"].search(WIN_2431_UNPATCHED))
-        self.assertIsNone(self.win2431["unpatched_re"].search(WIN_UNPATCHED))
+        self.assertIsNone(self.win["unpatched_re"].search(WIN_2430_UNPATCHED))
+        self.assertIsNone(self.win2430["unpatched_re"].search(WIN_UNPATCHED))
 
 
 class FindGateTests(unittest.TestCase):
@@ -86,17 +99,29 @@ class FindGateTests(unittest.TestCase):
         self.assertEqual((state, off), ("patched", 12))
         self.assertEqual(gate["id"], "windows-x64-2.42.0")
 
-    def test_detects_windows_2431_unpatched(self):
-        buf = b"\x00" * 20 + WIN_2431_UNPATCHED + b"\x00" * 20
+    def test_detects_macos_2430_unpatched(self):
+        buf = b"\x00" * 8 + MAC_2430_UNPATCHED + b"\x00" * 8
+        state, gate, off = patcher.find_gate(buf)
+        self.assertEqual((state, off), ("unpatched", 8))
+        self.assertEqual(gate["id"], "macos-arm64-2.43.0")
+
+    def test_detects_macos_2430_patched(self):
+        buf = b"\x00" * 8 + MAC_2430_PATCHED + b"\x00" * 8
+        state, gate, off = patcher.find_gate(buf)
+        self.assertEqual((state, off), ("patched", 8))
+        self.assertEqual(gate["id"], "macos-arm64-2.43.0")
+
+    def test_detects_windows_2430_unpatched(self):
+        buf = b"\x00" * 20 + WIN_2430_UNPATCHED + b"\x00" * 20
         state, gate, off = patcher.find_gate(buf)
         self.assertEqual((state, off), ("unpatched", 20))
-        self.assertEqual(gate["id"], "windows-x64-2.43.1")
+        self.assertEqual(gate["id"], "windows-x64-2.43.0")
 
-    def test_detects_windows_2431_patched(self):
-        buf = b"\x00" * 20 + WIN_2431_PATCHED + b"\x00" * 20
+    def test_detects_windows_2430_patched(self):
+        buf = b"\x00" * 20 + WIN_2430_PATCHED + b"\x00" * 20
         state, gate, off = patcher.find_gate(buf)
         self.assertEqual((state, off), ("patched", 20))
-        self.assertEqual(gate["id"], "windows-x64-2.43.1")
+        self.assertEqual(gate["id"], "windows-x64-2.43.0")
 
     def test_unknown_when_absent(self):
         self.assertEqual(patcher.find_gate(b"\x00" * 64), ("unknown", None, None))
@@ -105,6 +130,26 @@ class FindGateTests(unittest.TestCase):
         buf = MAC_UNPATCHED + b"\x00" * 8 + MAC_UNPATCHED
         with self.assertRaises(patcher.PatchError):
             patcher.find_gate(buf)
+
+
+class VersionGuardTests(unittest.TestCase):
+    def test_matching_versions_allowed(self):
+        self.assertTrue(patcher.version_supported(_gate("macos-arm64-2.42.0"), "2.42.0"))
+        self.assertTrue(patcher.version_supported(_gate("macos-arm64-2.43.0"), "2.43.0"))
+        self.assertTrue(patcher.version_supported(_gate("windows-x64-2.42.0"), "2.42.0"))
+        self.assertTrue(patcher.version_supported(_gate("windows-x64-2.43.0"), "2.43.0"))
+
+    def test_2431_is_refused_even_though_win_layout_matches(self):
+        self.assertFalse(patcher.version_supported(_gate("windows-x64-2.43.0"), "2.43.1"))
+        self.assertFalse(patcher.version_supported(_gate("macos-arm64-2.43.0"), "2.43.1"))
+
+    def test_unknown_version_is_allowed(self):
+        self.assertTrue(patcher.version_supported(_gate("windows-x64-2.43.0"), "?"))
+        self.assertTrue(patcher.version_supported(_gate("windows-x64-2.43.0"), ""))
+
+    def test_no_2431_gate_in_registry(self):
+        self.assertEqual([g["version"] for g in patcher.GATES], ["2.42.0", "2.43.0", "2.42.0", "2.43.0"])
+        self.assertFalse(any(g["id"].endswith("2.43.1") for g in patcher.GATES))
 
 
 class BinaryKindTests(unittest.TestCase):

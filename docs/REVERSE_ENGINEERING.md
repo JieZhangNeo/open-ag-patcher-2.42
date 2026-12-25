@@ -8,8 +8,8 @@ It is provided for research and interoperability purposes and contains no Google
 
 | Platform | Binary | Version | Notes |
 | --- | --- | --- | --- |
-| macOS arm64 | `Antigravity.app/Contents/Resources/bin/language_server` | 2.35.2 / 2.42.0 | thin arm64 Mach-O, Go |
-| Windows x64 | `Antigravity/resources/bin/language_server.exe` | 2.42.0 / 2.43.1 | PE32+ x86-64, Go |
+| macOS arm64 | `Antigravity.app/Contents/Resources/bin/language_server` | 2.35.2 / 2.42.0 / 2.43.0 | thin arm64 Mach-O, Go |
+| Windows x64 | `Antigravity/resources/bin/language_server.exe` | 2.42.0 / 2.43.0 | PE32+ x86-64, Go |
 
 Analysis tools: `otool`, `objdump`, Python standard library (Go `pclntab` parser, PE/Mach-O
 section mapping). Both binaries keep full Go function names in their `pclntab` tables, so the
@@ -81,9 +81,35 @@ Replacing the branch with `mov` + `strb` (rather than NOP-ing the `tbz`) keeps b
 stored flag and the token-attachment path consistent, matching the original patcher's
 behaviour.
 
+### 2.43.0 update (macOS arm64)
+
+The official 2.43.0 arm64 app contains `language_server` of **232,557,200 bytes**
+(SHA-256 `f99dd61feaf00864f1a22759ff58969b4b9329b81f28ceaef5b24665b5b8fa30`). The gate
+is still in `PersonalAuthValidator.Validate` (entry RVA `0x1f382d0`, vaddr
+`0x101f391d0`, size `0x360`), at file offset `0x1f392c4` / vaddr `0x101f392c4`:
+
+```text
+101f392c0: f94033e3  ldr  x3, [sp, #0x60]   ; result pointer
+101f392c4: 39402064  ldrb w4, [x3, #8]      ; result->hasValidAuth
+101f392c8: 360001a4  tbz  w4, #0, 0x101f392fc
+101f392cc: a94a97e4  ldp  x4, x5, [sp, #0xa8]
+101f392d0: a9061464  stp  x4, x5, [x3, #0x60]
+```
+
+Only the `ldp` stack slot changed versus 2.42.0: `0x98` → `0xa8` (stack frame grew from
+`0x70` to `0x80`). The 8-byte fix `24 00 80 52 64 20 00 39` is identical:
+
+```text
+unpatched: 64 20 40 39  a4 01 00 36  e4 97 4a a9  64 14 06 a9
+patched:   24 00 80 52  64 20 00 39  e4 97 4a a9  64 14 06 a9
+```
+
+Validated on a copy of the official app: `apply` patches the gate, the bundle re-signs
+ad-hoc, `codesign --verify` succeeds and the patched binary starts with `--help`.
+
 ---
 
-## Windows x64 (2.42.0)
+## Windows x64 (2.42.0 / 2.43.0)
 
 ### Binary provenance
 
@@ -143,11 +169,11 @@ the `.agybak` copy returns the original SHA-256 above. There is no code-signing 
 Windows; the modified executable still loads locally even though its Authenticode
 signature is no longer valid. Do not distribute modified binaries.
 
-### 2.43.1 update (Windows x64)
+### 2.43.0 update (Windows x64)
 
-The official 2.43.1 installer contains a rebuilt `language_server.exe` of
-**256,059,616 bytes** (SHA-256
-`4983d9bda866057ad119e6635f268eeb1f0a6fa26d7155a703d3ca7b58152674`). The gate is still in
+The official 2.43.0 installer contains a rebuilt `language_server.exe` of
+**256,059,136 bytes** (SHA-256
+`549edf224263ae64d0fda3c66f7d27357f207b6260d9d6e023fc3400e584f3d8`). The gate is still in
 `authclient.ValidateAndOnboardAccount` (entry RVA `0x25886c0`), now at gate RVA
 `0x2588a02` / file offset `0x2588002` (relative offset `0x342`):
 
@@ -162,13 +188,20 @@ Only the stack slot changed versus 2.42.0: `0x88` → `0x98`. The 6-byte fix
 `c6 40 08 01 90 90` (`mov byte ptr [rax+8],1 ; nop ; nop`) is identical. Applying it gives
 SHA-256:
 
-`28a9810e69ab25de2b902af3b270c6f7b277fb2acc723a5176a74ef963f8fd66`
+`91c01d35d86d2527f8d6f0ad46abd615047c56b1ef52c8308252a125e1086dcd`
 
 and `restore` returns the original hash above. The branch target (`0x258804f`) is the
 epilogue path (`mov rcx,[rsp+0x58]; leave; ret`); the patched fall-through reaches the
 token-attachment instructions as in 2.42.0. The script keeps separate gates for
 `0x88` and `0x98` instead of wildcarding the stack slot, so an unknown layout is refused
 rather than guessed.
+
+**Note on 2.43.1:** its `language_server.exe` is slightly different (256,059,616 bytes,
+SHA-256 `4983d9bda866057ad119e6635f268eeb1f0a6fa26d7155a703d3ca7b58152674`), yet the gate
+bytes are identical to 2.43.0. 2.43.1 adds new validation rules, so v0.3.0's brief
+enablement was rolled back in v0.4.0: each gate now carries a `version` and the script
+refuses a detected 2.43.1 install with exit code `2` instead of patching it. If v0.3.0
+already patched a 2.43.1 install, `restore` returns the original binary from `.agybak`.
 
 ---
 
@@ -180,6 +213,9 @@ rather than guessed.
 - `codesign --verify --verbose=2 language_server` succeeds after macOS ad-hoc re-signing.
 - Windows path: status reports `pe-x86_64`, `unpatched`/`patched`, and the SHA-256 values
   above before/after in the end-to-end test.
+- Version guard: a gate only applies to its own Antigravity version. A 2.43.1 install is
+  reported as `unsupported` / refused with exit code `2` even though its Windows bytes
+  match the 2.43.0 gate; `restore` remains available for backups.
 - Gate patterns are matched as byte regexes; `apply` refuses to write if no match or more
   than one match is found, verifies `patched` state after writing, and keeps the original
   in `*.agybak`.

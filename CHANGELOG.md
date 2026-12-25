@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
+### Changed
+
+- **Rolled back Antigravity 2.43.1 support.** 2.43.1 adds new validation rules; its
+  Windows gate was removed and a version check now refuses 2.43.1 installs (exit `2`)
+  even though their Windows binary matches the 2.43.0 gate layout. `restore` still works
+  for installs patched by v0.3.0.
+- **Added Antigravity 2.43.0 support on both platforms** (2.42.0 support kept):
+  - macOS arm64: `PersonalAuthValidator.Validate` at file offset `0x1f392c4`; `ldp`
+    stack slot moved `0x98` → `0xa8`, same 8-byte fix.
+  - Windows x64: `ValidateAndOnboardAccount` at file offset `0x2588002` / RVA
+    `0x2588a02`; stack slot `0x98`, same 6-byte fix.
+- Gates now carry an exact `version`; `status`/`apply` report unsupported versions
+  instead of patching. Tests expanded to 30 cases.
+
+### Verified
+
+- Windows 2.43.0 (official `language_server.exe`, 256,059,136 bytes):
+  `549edf22…584f3d8` → `91c01d35…1086dcd`, `restore` → original.
+- macOS 2.43.0 (official app copy): patch applied, ad-hoc re-signed, `codesign --verify`
+  OK, binary runs with `--help`.
+
+[0.4.0]: https://github.com/JieZhangNeo/open-ag-patcher-2.42/releases/tag/v0.4.0
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-Open AG Patcher for Antigravity 2.42.0 / 2.43.1 (macOS arm64 / Windows x64).
+Open AG Patcher for Antigravity 2.42.0 / 2.43.0 (macOS arm64 / Windows x64).
 
-A dependency-free gate adaptation for the Antigravity 2.42.0+ `language_server`
-binary. It restores the behaviour of the original Open AG Patcher v1.3.8 on the
-newer builds: force the `hasValidAuth` flag in the auth result so the local
-client accepts the account's auth result.
+A dependency-free gate adaptation for the Antigravity 2.42.0 / 2.43.0
+`language_server` binaries. It restores the behaviour of the original Open AG
+Patcher v1.3.8 on the newer builds: force the `hasValidAuth` flag in the auth
+result so the local client accepts the account's auth result.
 
-macOS arm64 (2.42.0), authclient.(*PersonalAuthValidator).Validate:
-    unpatched: ldrb w4,[x3,#8] ; tbz w4,#0,skip ; ldp x4,x5,[sp,#0x98] ; stp x4,x5,[x3,#0x60]
-               (file offset 0x1ef3ae8 in the 2.42.0 arm64 binary)
-    patched:   mov  w4,#1      ; strb w4,[x3,#8] ; ...
+Antigravity 2.43.1 adds new validation rules and is intentionally NOT enabled;
+the script refuses it based on the detected app version.
 
-Windows x64 (2.42.0 / 2.43.1), authclient.ValidateAndOnboardAccount:
+macOS arm64, authclient.(*PersonalAuthValidator).Validate:
+    2.42.0: ldrb w4,[x3,#8] ; tbz w4,#0,skip ; ldp x4,x5,[sp,#0x98] ; stp x4,x5,[x3,#0x60]
+            (file offset 0x1ef3ae8)
+    2.43.0: ldrb w4,[x3,#8] ; tbz w4,#0,skip ; ldp x4,x5,[sp,#0xa8] ; stp x4,x5,[x3,#0x60]
+            (file offset 0x1f392c4)
+    patched: mov w4,#1      ; strb w4,[x3,#8] ; ...   (same 8-byte fix for both)
+
+Windows x64, authclient.ValidateAndOnboardAccount:
     unpatched: cmp byte ptr [rax+8],0 ; je short skip ; mov rdx,[rsp+slot] ; mov [rax+0x60],rdx
                slot 0x88: file offset 0x25350a1 (RVA 0x2535aa1) in 2.42.0 x64
-               slot 0x98: file offset 0x2588002 (RVA 0x2588a02) in 2.43.1 x64
+               slot 0x98: file offset 0x2588002 (RVA 0x2588a02) in 2.43.0 x64
     patched:   mov byte ptr [rax+8],1 ; nop ; nop ; ...
 
 The original patcher v1.3.8 stopped matching 2.42.0 on macOS because the same
@@ -50,7 +55,7 @@ import subprocess
 import sys
 import tempfile
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 BAK_EXT = ".agybak"
 MAC_BINARY_REL = os.path.join("Contents", "Resources", "bin", "language_server")
@@ -63,6 +68,7 @@ def _windows_gate(version: str, stack_disp: str) -> dict:
     rest = bytes.fromhex("488b9424") + tail
     return {
         "id": "windows-x64-" + version,
+        "version": version,
         "format": "pe-x86_64",
         "desc": f"ValidateAndOnboardAccount: hasValidAuth=true (x64, {version}, Windows)",
         # cmp byte ptr [rax+8],0 ; je short skip ; mov rdx,[rsp+slot] ; mov [rax+0x60],rdx
@@ -80,6 +86,7 @@ def _windows_gate(version: str, stack_disp: str) -> dict:
 GATES = [
     {
         "id": "macos-arm64-2.42.0",
+        "version": "2.42.0",
         "format": "macho-arm64",
         "desc": "PersonalAuthValidator.Validate: hasValidAuth=true (arm64, 2.42.0, macOS)",
         # ldrb w4,[x3,#8] ; tbz w4,#0,skip ; ldp x4,x5,[sp,#0x98] ; stp x4,x5,[x3,#0x60]
@@ -88,8 +95,19 @@ GATES = [
         "fix": bytes.fromhex("2400805264200039"),  # mov w4,#1 ; strb w4,[x3,#8]
         "vaddr_base": 0x100000000,
     },
+    {
+        "id": "macos-arm64-2.43.0",
+        "version": "2.43.0",
+        "format": "macho-arm64",
+        "desc": "PersonalAuthValidator.Validate: hasValidAuth=true (arm64, 2.43.0, macOS)",
+        # ldrb w4,[x3,#8] ; tbz w4,#0,skip ; ldp x4,x5,[sp,#0xa8] ; stp x4,x5,[x3,#0x60]
+        "unpatched": rb"\x64\x20\x40\x39\xa4\x01\x00\x36\xe4\x97\x4a\xa9\x64\x14\x06\xa9",
+        "patched": rb"\x24\x00\x80\x52\x64\x20\x00\x39\xe4\x97\x4a\xa9\x64\x14\x06\xa9",
+        "fix": bytes.fromhex("2400805264200039"),  # mov w4,#1 ; strb w4,[x3,#8]
+        "vaddr_base": 0x100000000,
+    },
     _windows_gate("2.42.0", "88"),
-    _windows_gate("2.43.1", "98"),
+    _windows_gate("2.43.0", "98"),
 ]
 
 for _gate in GATES:
@@ -380,6 +398,14 @@ def atomic_write_exec(path: str, data: bytes):
             os.unlink(tmp)
 
 
+def version_supported(gate, version: str) -> bool:
+    """True when `version` matches the gate, or could not be detected ('?' / '')."""
+    if version in ("", "?"):
+        return True
+    expected = gate.get("version")
+    return not expected or version == expected
+
+
 def _location_text(gate, off: int) -> str:
     text = f"file 0x{off:x}"
     if gate.get("vaddr_base"):
@@ -394,16 +420,20 @@ def cmd_status(app_arg) -> int:
     kind = binary_kind(data)
     state, gate, off = find_gate(data)
     version, product = read_info(root, binary)
+    version_ok = gate is None or version_supported(gate, version)
     print(f"App:      {root}")
     print(f"Product:  {product} {version}")
     print(f"Binary:   {binary} ({len(data)} bytes, {kind})")
     if gate:
         print(f"Gate:     {gate['desc']}")
         print(f"Location: {_location_text(gate, off)}")
-    print(f"Status:   {state}")
+    print(f"Status:   {'unsupported' if not version_ok else state}")
+    if not version_ok:
+        print(f"          detected {version}, but the matching gate targets {gate['version']}")
+        print("          2.43.1 is intentionally disabled; supported builds are 2.42.0 and 2.43.0.")
     bak = binary + BAK_EXT
     print(f"Backup:   {'yes' if os.path.exists(bak) else 'no'} ({bak})")
-    return 0 if state != "unknown" else 2
+    return 0 if (state != "unknown" and version_ok) else 2
 
 
 def cmd_apply(app_arg, force: bool) -> int:
@@ -414,12 +444,17 @@ def cmd_apply(app_arg, force: bool) -> int:
     version, _ = read_info(root, binary)
     state, gate, off = find_gate(data)
     print(f"Antigravity {version} | {kind} | status: {state}")
+    if gate is not None and not version_supported(gate, version):
+        print(f"[!] Antigravity {version} is not supported by this release (the matching gate targets {gate['version']}).")
+        print("    2.43.1 added new validation rules and is intentionally disabled; use Antigravity 2.43.0.")
+        print('    If an earlier release already patched this build, run "restore" to bring back the original binary.')
+        return 2
     if state == "patched":
         print("[i] Already patched - nothing to do.")
         return 0
     if state != "unpatched":
         print("[!] Unsupported build: gate signature not found in language_server.")
-        print("    Supported gates: macOS arm64 2.42.0; Windows x64 2.42.0 / 2.43.1.")
+        print("    Supported gates: macOS arm64 2.42.0 / 2.43.0; Windows x64 2.42.0 / 2.43.0.")
         return 2
     if gate["format"] != kind:
         print(f"[!] Gate/binary mismatch: gate is for {gate['format']}, binary is {kind}")
@@ -505,7 +540,7 @@ def cmd_restore(app_arg, force: bool) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="open_ag_patcher.py",
-        description="Open AG Patcher for Antigravity 2.42.0 / 2.43.1 (macOS arm64 / Windows x64)",
+        description="Open AG Patcher for Antigravity 2.42.0 / 2.43.0 (macOS arm64 / Windows x64)",
     )
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     ap.add_argument("action", choices=["status", "apply", "restore"])

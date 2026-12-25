@@ -23,14 +23,17 @@ Please do **not** upload Google binaries or extracted machine code from them.
    `ValidateAndOnboardAccount` gate described in
    [docs/REVERSE_ENGINEERING.md](docs/REVERSE_ENGINEERING.md).
 2. Add an entry to `GATES` in `open_ag_patcher.py` with:
-   - `id`, `format` (`macho-arm64`, `macho-x86_64`, `pe-x86_64` or `pe-arm64`), `desc`
+   - `id`, `version` (exact Antigravity version this gate targets, e.g. `"2.43.0"`),
+     `format` (`macho-arm64`, `macho-x86_64`, `pe-x86_64` or `pe-arm64`), `desc`
    - `unpatched` / `patched` as byte regexes (`re.S`), using `.` only for variable
      branch displacements — never wildcard the whole check or stack slot
    - `fix` bytes replacing the start of a match, and `vaddr_base` (or `None`)
 
-   For Windows x64 builds, add `_windows_gate("2.43.1", "98")`-style entries instead
+   For Windows x64 builds, add `_windows_gate("2.43.0", "98")`-style entries instead
    (the second argument is the hex stack slot; use `re.escape` for literal bytes and
-   keep the branch displacement as the only wildcard).
+   keep the branch displacement as the only wildcard). `version_supported()` refuses a
+   detected app version that does not match the gate, so do not enable a build that has
+   known extra validation rules until those are handled too.
 3. Keep older gates and make sure the new unpatched/patched signatures are unique in the
    binary. Extend `tests/test_gate.py` with literal byte samples for the new gate.
 4. Run the test suite:

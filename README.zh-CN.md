@@ -1,10 +1,10 @@
-# Open AG Patcher for Antigravity 2.42 / 2.43.1（macOS arm64 / Windows x64）
+# Open AG Patcher for Antigravity 2.42 / 2.43.0（macOS arm64 / Windows x64）
 
 [![CI](https://github.com/JieZhangNeo/open-ag-patcher-2.42/actions/workflows/ci.yml/badge.svg)](https://github.com/JieZhangNeo/open-ag-patcher-2.42/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 ![macOS arm64](https://img.shields.io/badge/macOS-arm64-lightgrey)
 ![Windows x64](https://img.shields.io/badge/Windows-x64-lightgrey)
-![Antigravity](https://img.shields.io/badge/Antigravity-2.42.0%20%2F%202.43.1-green)
+![Antigravity](https://img.shields.io/badge/Antigravity-2.42.0%20%2F%202.43.0-green)
 
 [English](README.md) | **简体中文**
 
@@ -16,7 +16,12 @@
 | 支持的版本 | macOS arm64 | Windows x64 |
 | --- | --- | --- |
 | **Antigravity 2.42.0** | ✅ | ✅ |
-| **Antigravity 2.43.1** | 暂未包含 | ✅ |
+| **Antigravity 2.43.0** | ✅ | ✅ |
+| Antigravity 2.43.1 | ❌ 已撤回（新增校验规则） | ❌ 已撤回（新增校验规则） |
+
+> [!NOTE]
+> v0.3.0 曾在 Windows 上短暂支持 2.43.1；因为 2.43.1 增加了新的校验规则，v0.4.0 已回滚该支持。
+> 脚本还会按检测到的应用版本拦截 2.43.1（即使它的 Windows 二进制布局与 2.43.0 相同）。
 
 > [!WARNING]
 > 非官方社区项目，与 Google、AvenCores 均无关联，使用风险自负。补丁会修改应用二进制；
@@ -37,13 +42,17 @@ ldp  x3, x4, [sp, #0x80]                 ldp  x4, x5, [sp, #0x98]
 stp  x3, x4, [x0, #0x60]                 stp  x4, x5, [x3, #0x60]
 ```
 
+2.43.0 保留相同的寄存器布局，只把 `ldp` 的栈槽从 `0x98` 改成 `0xa8`，因此单独登记一个校验点
+（文件偏移 `0x1f392c4`）。
+
 **Windows x64** —— 校验点在 `authclient.ValidateAndOnboardAccount` 内，并用 32 位栈偏移读取
 token（`mov rdx, [rsp+slot]`）。原版 x64 签名只覆盖了短位移/旧的栈槽，因此新版同样报
-`gate signature not found`。栈槽在 2.42.0 是 `0x88`、2.43.1 变成 `0x98`，本仓库为两者分别
-登记校验点，6 字节补丁完全相同。
+`gate signature not found`。栈槽在 2.42.0 是 `0x88`、2.43.0 是 `0x98`，本仓库为两者分别登记
+校验点，6 字节补丁完全相同。**2.43.1** 的 Windows 二进制沿用 2.43.0 的布局，但新增了校验规则，
+v0.4.0 已撤回对它的支持，并由版本检查直接拒绝。
 
 ```text
-未打补丁（2.42.0 / 2.43.1 x64）            打补丁后（本仓库）
+未打补丁（2.42.0 / 2.43.0 x64）            打补丁后（本仓库）
 cmp byte ptr [rax+8], 0                  mov byte ptr [rax+8], 1
 je  short skip                           nop ; nop
 mov rdx, [rsp+0x88 / 0x98]               mov rdx, [rsp+0x88 / 0x98]
@@ -68,17 +77,18 @@ mov [rax+0x60], rdx                      mov [rax+0x60], rdx
 修改后: c6 40 08 01 90 90                       (mov byte [rax+8],1 ; nop ; nop)
 ```
 
-Windows 校验点覆盖栈槽 `0x88`（2.42.0）和 `0x98`（2.43.1）。随后自然落入附加 token 的代码块，使结果中的 `hasValidAuth` 恒为 true。写入前会把原文件
+Windows 校验点覆盖栈槽 `0x88`（2.42.0）和 `0x98`（2.43.0）；macOS 2.43.0 前 8 字节相同，只是后面的
+`ldp` 栈槽从 `0x98` 变为 `0xa8`（单独校验点）。随后自然落入附加 token 的代码块，使结果中的 `hasValidAuth` 恒为 true。写入前会把原文件
 备份到旁边（`language_server.agybak` 或 `language_server.exe.agybak`）。macOS 写入后对
 `Antigravity.app` 和二进制做 ad-hoc 重签名；Windows 本地运行修改后的 exe 不需要重签名。
 
 ## 环境要求
 
 - **macOS**：Apple Silicon（`arm64`），系统自带 `codesign`、`xattr`、`chflags`、`pgrep`；
-  Python 3.9 及以上；Antigravity 2.42.0 位于 `/Applications`（或 `~/Applications`）
+  Python 3.9 及以上；Antigravity **2.42.0 或 2.43.0** 位于 `/Applications`（或 `~/Applications`）
 - **Windows**：Windows 10 或 11（64 位 `x64`）；从
   [python.org](https://www.python.org/downloads/windows/) 安装 Python 3.9+（勾选
-  *Add python.exe to PATH*）；已安装 Antigravity **2.42.0 或 2.43.1**（当前用户或所有用户均可）
+  *Add python.exe to PATH*）；已安装 Antigravity **2.42.0 或 2.43.0**（当前用户或所有用户均可；2.43.1 不支持）
 - 无需安装任何第三方包
 
 ## 用法
@@ -131,9 +141,9 @@ Windows 已打补丁后的 `status` 示例：
 
 ```text
 App:      C:\Users\me\AppData\Local\Programs\Antigravity
-Product:  antigravity 2.43.1
-Binary:   C:\Users\me\AppData\Local\Programs\Antigravity\resources\bin\language_server.exe (256059616 bytes, pe-x86_64)
-Gate:     ValidateAndOnboardAccount: hasValidAuth=true (x64, 2.43.1, Windows)
+Product:  antigravity 2.43.0
+Binary:   C:\Users\me\AppData\Local\Programs\Antigravity\resources\bin\language_server.exe (256059136 bytes, pe-x86_64)
+Gate:     ValidateAndOnboardAccount: hasValidAuth=true (x64, 2.43.0, Windows)
 Location: file 0x2588002
 Status:   patched
 Backup:   yes (...\language_server.exe.agybak)
@@ -172,10 +182,10 @@ Antigravity 或 `language_server.exe` 仍在运行，或终端没有写权限。
 
 **`Unsupported build: gate signature not found`**
 
-本脚本目前支持：macOS arm64 **2.42.0**、Windows x64 **2.42.0** 与 **2.43.1**（macOS 2.43.x
-尚未包含）。Antigravity 自动更新随时可能替换 `language_server`；若 `status` 显示的版本不在
-支持表里，需要等待新版校验点适配，或带 `status` 输出提 issue（可参考
-`docs/REVERSE_ENGINEERING.md`）。未知版本不会写入任何内容。
+本脚本支持 macOS arm64 与 Windows x64 上的 **2.42.0** 和 **2.43.0**。Antigravity **2.43.1**
+新增了校验规则，会被版本检查直接拒绝（即使其 Windows 二进制与 2.43.0 的校验点布局相同）；请使用
+2.43.0，或等待后续适配。如果此前用 v0.3.0 给 2.43.1 打过补丁，可运行 `restore` 还原原文件。
+未知版本/未知构建不会写入任何内容。
 
 **更新后补丁又没了**
 
@@ -194,9 +204,12 @@ Antigravity 或 `language_server.exe` 仍在运行，或终端没有写权限。
 - Windows x64 校验点已用官方二进制实测：
   - 2.42.0（`251,691,160` 字节）：原始 `2d697d329d0653b2cc0252898e2bf59e877d977aa9e53e554c89f8a6dc91073c`
     → 补丁后 `167f98503bb1c6ef29547bb8dc9f4fe326efe80b6d6c9159e413102acabf523e`
-  - 2.43.1（`256,059,616` 字节）：原始 `4983d9bda866057ad119e6635f268eeb1f0a6fa26d7155a703d3ca7b58152674`
-    → 补丁后 `28a9810e69ab25de2b902af3b270c6f7b277fb2acc723a5176a74ef963f8fd66`
+  - 2.43.0（`256,059,136` 字节）：原始 `549edf224263ae64d0fda3c66f7d27357f207b6260d9d6e023fc3400e584f3d8`
+    → 补丁后 `91c01d35d86d2527f8d6f0ad46abd615047c56b1ef52c8308252a125e1086dcd`
   两者 `restore` 都能恢复原始哈希；详见 `docs/REVERSE_ENGINEERING.md`。
+- macOS arm64 2.43.0 已在官方应用副本上验证：原始二进制 SHA-256
+  `f99dd61feaf00864f1a22759ff58969b4b9329b81f28ceaef5b24665b5b8fa30`；`apply` 后状态为
+  `patched`，`codesign --verify` 通过，补丁后的二进制可用 `--help` 正常启动。
 
 ## 其他说明
 
